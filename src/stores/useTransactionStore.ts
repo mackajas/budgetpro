@@ -4,28 +4,32 @@ import type { Transaction, TransactionKind } from '../types/database'
 
 const PAGE_SIZE = 50
 
-/** Rows requested per batch by fetchAll. The server may return fewer. */
+/** Rows requested per batch by loadAllActive. The server may return fewer. */
 const BATCH_SIZE = 1000
 
 /** Identifies the newest fetchAll call, so an older overlapping one is discarded. */
 let latestLoad = 0
 
 /**
- * Loads every active transaction, newest first.
+ * Loads every active transaction, newest first, optionally only those dated
+ * within `range` (inclusive).
  *
  * Supabase silently caps the rows per response, so a short batch does not mean
  * the end of the table: advance by the rows received and stop on an empty batch.
  * Throws if any batch fails, so callers never see a partial list.
  */
-async function loadAllActive(): Promise<Transaction[]> {
+export async function loadAllActive(range?: { from: string; to: string }): Promise<Transaction[]> {
   const byId = new Map<string, Transaction>()
   let offset = 0
 
   for (;;) {
-    const { data, error } = await supabase
+    let q = supabase
       .from('transactions')
       .select('*')
       .eq('deleted', false)
+    if (range) q = q.gte('date', range.from).lte('date', range.to)
+
+    const { data, error } = await q
       .order('date', { ascending: false })
       .order('id',   { ascending: false })   // unique tiebreaker keeps batches stable
       .range(offset, offset + BATCH_SIZE - 1)

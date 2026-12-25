@@ -27,11 +27,11 @@ import { supabase }              from '../lib/supabase'
 import { runImportPipeline }     from '../lib/importPipeline'
 import { useEnvelopeStore }      from '../stores/useEnvelopeStore'
 import { useSettingsStore }      from '../stores/useSettingsStore'
-import { useTransactionStore }   from '../stores/useTransactionStore'
+import { useTransactionStore, loadAllActive } from '../stores/useTransactionStore'
 import { useBankAccountStore }   from '../stores/useBankAccountStore'
 import { useToast }              from '../contexts/ToastContext'
 import type { ProcessedRow, PipelineResult } from '../lib/importPipeline'
-import type { CategoryRule, EnvelopeAllocation } from '../types/database'
+import type { CategoryRule, EnvelopeAllocation, Transaction } from '../types/database'
 
 const MAX_SIZE_BYTES = 5 * 1024 * 1024   // 5 MB
 const MAX_ROWS       = 10_000
@@ -209,6 +209,10 @@ export function ImportModal({ onClose }: Props) {
         supabase.from('envelope_allocations').select('*'),
       ])
 
+      // Stop rather than import uncategorised rows or unsplit paycheques
+      if (rulesRes.error) throw new Error("Couldn't load your category rules, so nothing was imported. Please try again.")
+      if (allocRes.error) throw new Error("Couldn't load your paycheque allocations, so nothing was imported. Please try again.")
+
       const rules:       CategoryRule[]      = (rulesRes.data ?? []) as CategoryRule[]
       const allocations: EnvelopeAllocation[] = (allocRes.data ?? []) as EnvelopeAllocation[]
 
@@ -223,20 +227,21 @@ export function ImportModal({ onClose }: Props) {
       })
 
       // Re-run duplicate detection with actual existing transactions in date range
-      if (result.rows.length > 0) {
-        const dates = result.rows
-          .filter(r => !r.validationError && r.date)
-          .map(r => r.date)
-          .sort()
+      // (no valid rows means no dates to search)
+      const dates = result.rows
+        .filter(r => !r.validationError && r.date)
+        .map(r => r.date)
+        .sort()
+      if (dates.length > 0) {
         const minDate = dates[0]
         const maxDate = dates[dates.length - 1]
 
-        const { data: existing } = await supabase
-          .from('transactions')
-          .select('id,date,amount,description,deleted')
-          .gte('date', minDate)
-          .lte('date', maxDate)
-          .eq('deleted', false)
+        let existing: Transaction[]
+        try {
+          existing = await loadAllActive({ from: minDate, to: maxDate })
+        } catch {
+          throw new Error("Couldn't check for duplicates, so nothing was imported. Please try again.")
+        }
 
         // Re-check duplicates with the fetched existing rows
         const { detectDuplicate: checkDup } = await import('../lib/csv/duplicate')
@@ -244,7 +249,7 @@ export function ImportModal({ onClose }: Props) {
           if (r.validationError || !r.date) return r
           const dupResult = checkDup(
             { date: r.date, amount: r.amount, description: r.description },
-            (existing ?? []) as Parameters<typeof checkDup>[1],
+            existing,
           )
           // Both hard and soft duplicates are skipped
           if (dupResult === 'hard' || dupResult === 'soft') return { ...r, isDuplicate: true }

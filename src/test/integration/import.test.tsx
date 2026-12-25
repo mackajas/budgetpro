@@ -10,7 +10,7 @@
 import { describe, it, expect, beforeAll, afterEach, afterAll, beforeEach, vi } from 'vitest'
 import { screen, waitFor, fireEvent } from '@testing-library/react'
 import userEvent                       from '@testing-library/user-event'
-import { http }                       from 'msw'
+import { http, HttpResponse }         from 'msw'
 import { server }                      from '../server'
 import { SUPABASE_URL, pagedResponse } from '../handlers'
 import { renderWithProviders, resetStores, seedStores } from '../utils'
@@ -244,5 +244,141 @@ describe('Flow 1 — Import modal', () => {
     // The ✕ icon button has aria-label="Close"
     await user.click(screen.getByRole('button', { name: /close/i }))
     expect(onClose).toHaveBeenCalledOnce()
+  })
+})
+
+// ── Checks before the preview ─────────────────────────────────────────────────
+
+const TX_URL         = `${SUPABASE_URL}/rest/v1/transactions`
+const DUPLICATES_MSG = "Couldn't check for duplicates, so nothing was imported. Please try again."
+
+const failed = () => HttpResponse.json({ message: 'request failed' }, { status: 400 })
+
+function selectFile() {
+  const fileInput = document.querySelector('input[type="file"]')!
+  fireEvent.change(fileInput, { target: { files: [makeCsvFile()] } })
+}
+
+/** 1,000 invented rows that fill the first batch, then an older match for the CSV's first row. */
+const EXISTING = [
+  ...Array.from({ length: 1000 }, (_, i) => ({
+    id: `tx-${String(i).padStart(4, '0')}`,
+    date: '2024-03-02', amount: -1, description: 'Test purchase', deleted: false,
+  })),
+  { id: 'tx-match', date: '2024-03-01', amount: -50, description: 'Groceries', deleted: false },
+]
+
+/** Records any attempt to save transactions. */
+function watchInserts() {
+  const inserts: unknown[] = []
+  server.use(http.post(TX_URL, async ({ request }) => {
+    inserts.push(await request.json())
+    return HttpResponse.json([], { status: 201 })
+  }))
+  return inserts
+}
+
+async function expectStopped(message: string, inserts: unknown[]) {
+  expect(await screen.findByText(message)).toBeInTheDocument()
+  expect(screen.getByText(/drop your csv file here/i)).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: /import \d+ row/i })).not.toBeInTheDocument()
+  expect(inserts).toEqual([])
+}
+
+describe('Import duplicate check', () => {
+  // The modal updates the pipeline result in place, so give each test its own copy
+  beforeEach(() => { mockPipeline.mockResolvedValue(structuredClone(PIPELINE_RESULT)) })
+
+  it('catches a duplicate beyond the first 1,000 existing transactions', async () => {
+    const inserts = watchInserts()
+    server.use(http.get(TX_URL, ({ request }) => pagedResponse(request, EXISTING)))
+    renderWithProviders(<ImportModal onClose={() => {}} />)
+    selectFile()
+
+    await userEvent.click(await screen.findByRole('button', { name: /^import \d+ rows?$/i }))
+    await screen.findByText('Import Complete')
+
+    expect(inserts).toEqual([[expect.objectContaining({ description: 'Power bill' })]])
+  })
+
+  it("only searches active transactions within the CSV's date range", async () => {
+    const urls: URL[] = []
+    server.use(http.get(TX_URL, ({ request }) => {
+      urls.push(new URL(request.url))
+      return pagedResponse(request, EXISTING)
+    }))
+    renderWithProviders(<ImportModal onClose={() => {}} />)
+    selectFile()
+    await screen.findByRole('button', { name: /^import \d+ rows?$/i })
+
+    expect(urls.map(u => u.searchParams.get('offset'))).toEqual(['0', '1000', '1001'])
+    for (const u of urls) {
+      expect(u.searchParams.getAll('date')).toEqual(['gte.2024-03-01', 'lte.2024-03-02'])
+      expect(u.searchParams.get('deleted')).toBe('eq.false')
+    }
+  })
+
+  it.each([
+    ['first', 0],
+    ['later', 1000],
+  ])('stops and saves nothing when the %s batch fails', async (_name, failAt) => {
+    const inserts = watchInserts()
+    server.use(http.get(TX_URL, ({ request }) =>
+      Number(new URL(request.url).searchParams.get('offset') ?? 0) >= failAt
+        ? failed()
+        : pagedResponse(request, EXISTING),
+    ))
+    renderWithProviders(<ImportModal onClose={() => {}} />)
+    selectFile()
+
+    await expectStopped(DUPLICATES_MSG, inserts)
+  })
+
+  it('can be retried after a failed check', async () => {
+    server.use(http.get(TX_URL, failed))
+    renderWithProviders(<ImportModal onClose={() => {}} />)
+    selectFile()
+    await screen.findByText(DUPLICATES_MSG)
+
+    server.use(http.get(TX_URL, ({ request }) => pagedResponse(request, [])))
+    await selectFileAndWaitForPreview()
+
+    expect(screen.queryByText(DUPLICATES_MSG)).not.toBeInTheDocument()
+  })
+
+  it('skips the check and still previews a CSV with only invalid rows', async () => {
+    const invalid = PIPELINE_RESULT.rows.map(r => ({
+      ...r, date: '', review: false, validationError: 'Invalid date value',
+    }))
+    mockPipeline.mockResolvedValue({
+      ...PIPELINE_RESULT,
+      rows:   invalid,
+      ready:  [],
+      counts: { total: 2, valid: 0, duplicates: 0, invalid: 2, paycheques: 0, needsReview: 0 },
+    })
+    let requests = 0
+    server.use(http.get(TX_URL, () => { requests++; return failed() }))
+    renderWithProviders(<ImportModal onClose={() => {}} />)
+    selectFile()
+
+    expect((await screen.findByText(/invalid rows/i)).parentElement).toHaveTextContent('2')
+    expect(screen.getByRole('button', { name: /import 0 rows/i })).toBeDisabled()
+    expect(requests).toBe(0)
+  })
+})
+
+describe('Import supporting data', () => {
+  beforeEach(() => { mockPipeline.mockResolvedValue(structuredClone(PIPELINE_RESULT)) })
+
+  it.each([
+    ['category_rules',       "Couldn't load your category rules, so nothing was imported. Please try again."],
+    ['envelope_allocations', "Couldn't load your paycheque allocations, so nothing was imported. Please try again."],
+  ])('stops and saves nothing when %s fails to load', async (table, message) => {
+    const inserts = watchInserts()
+    server.use(http.get(`${SUPABASE_URL}/rest/v1/${table}`, failed))
+    renderWithProviders(<ImportModal onClose={() => {}} />)
+    selectFile()
+
+    await expectStopped(message, inserts)
   })
 })
