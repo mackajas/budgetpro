@@ -10,9 +10,9 @@
 import { describe, it, expect, beforeAll, afterEach, afterAll, beforeEach, vi } from 'vitest'
 import { screen, waitFor, fireEvent } from '@testing-library/react'
 import userEvent                       from '@testing-library/user-event'
-import { http, HttpResponse }          from 'msw'
+import { http }                       from 'msw'
 import { server }                      from '../server'
-import { SUPABASE_URL }                from '../handlers'
+import { SUPABASE_URL, pagedResponse } from '../handlers'
 import { renderWithProviders, resetStores, seedStores } from '../utils'
 import { ImportModal }                 from '../../components/ImportModal'
 import type { PipelineResult }         from '../../lib/importPipeline'
@@ -184,8 +184,8 @@ describe('Flow 1 — Import modal', () => {
     // AFTER the pipeline runs. Override the transactions endpoint to return a
     // transaction matching row 1 so detectDuplicate() also flags it.
     server.use(
-      http.get(`${SUPABASE_URL}/rest/v1/transactions`, () =>
-        HttpResponse.json([{
+      http.get(`${SUPABASE_URL}/rest/v1/transactions`, ({ request }) =>
+        pagedResponse(request, [{
           id:          'existing-tx-001',
           date:        '2024-03-01',
           amount:      -50.00,

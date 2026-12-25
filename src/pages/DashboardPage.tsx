@@ -22,6 +22,7 @@ import { useSettingsStore }     from '../stores/useSettingsStore'
 import { useBankAccountStore }  from '../stores/useBankAccountStore'
 import { AddTransactionModal }  from '../components/AddTransactionModal'
 import { ImportModal }          from '../components/ImportModal'
+import { BalancesLoadStatus }   from '../components/BalancesLoadStatus'
 import { SourceBadge }          from '../components/SourceBadge'
 import { computeBalances, computeDisplayBalances } from '../lib/balances'
 import { formatCurrency, formatDate }              from '../lib/formatters'
@@ -255,7 +256,7 @@ function RecentActivity({
 // ── Main page ─────────────────────────────────────────────────────────────────
 
 export function DashboardPage() {
-  const { allTransactions, reviewCount, fetchAll, isLoading: txLoading } = useTransactionStore()
+  const { allTransactions, allLoaded, reviewCount, fetchAll, isLoading: txLoading } = useTransactionStore()
   const { envelopes, fetch: fetchEnvelopes, isLoading: envLoading }      = useEnvelopeStore()
   const { settings,  fetch: fetchSettings }                              = useSettingsStore()
   const { accounts,  fetch: fetchAccounts }                              = useBankAccountStore()
@@ -363,7 +364,7 @@ export function DashboardPage() {
           <div className="flex-1 min-w-0">
 
             {/* Featured envelope cards */}
-            {settings && (
+            {allLoaded && settings && (
               [settings.featured_envelope_1_id,
                settings.featured_envelope_2_id,
                settings.featured_envelope_3_id]
@@ -387,20 +388,23 @@ export function DashboardPage() {
               )
             )}
 
-            {/* Loading skeleton */}
-            {isLoading && (
+            {/* Transactions still loading, or failed to load */}
+            {!allLoaded && <BalancesLoadStatus />}
+
+            {/* Loading skeleton — envelopes */}
+            {allLoaded && isLoading && (
               <div className="card p-8 flex justify-center">
                 <span className="spinner" style={{ color: 'var(--text-subtle)' }} />
               </div>
             )}
 
             {/* Standalone envelopes */}
-            {!isLoading && (
+            {allLoaded && !isLoading && (
               <StandaloneCard standalones={standalones} balances={displayBalances} />
             )}
 
             {/* Parent group cards */}
-            {!isLoading && parents.map(parent => (
+            {allLoaded && !isLoading && parents.map(parent => (
               <ParentCard
                 key={parent.id}
                 parent={parent}
@@ -412,11 +416,13 @@ export function DashboardPage() {
 
           {/* ── Right column — recent activity ─────────────────────────── */}
           <div className="w-full lg:w-72 shrink-0">
-            <RecentActivity
-              transactions={allTransactions}
-              envelopes={envelopes}
-              accounts={accounts}
-            />
+            {allLoaded && (
+              <RecentActivity
+                transactions={allTransactions}
+                envelopes={envelopes}
+                accounts={accounts}
+              />
+            )}
           </div>
         </div>
       )}

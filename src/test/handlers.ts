@@ -58,6 +58,23 @@ export const MOCK_ALLOCATIONS: EnvelopeAllocation[] = [
   },
 ]
 
+// ── Paging helper ─────────────────────────────────────────────────────────────
+
+/** Supabase's default maximum rows per response. */
+export const SERVER_ROW_CAP = 1000
+
+/**
+ * Responds like PostgREST: honours offset/limit and silently caps the row count.
+ * Use for any transactions override that returns rows, because fetchAll keeps
+ * requesting batches until it receives an empty one.
+ */
+export function pagedResponse(request: Request, rows: unknown[], cap = SERVER_ROW_CAP) {
+  const params = new URL(request.url).searchParams
+  const offset = Number(params.get('offset') ?? 0)
+  const limit  = Math.min(Number(params.get('limit') ?? cap), cap)
+  return HttpResponse.json(rows.slice(offset, offset + limit))
+}
+
 // ── Default handlers ──────────────────────────────────────────────────────────
 
 export const handlers = [
