@@ -52,7 +52,7 @@ src/
 ## Development commands
 
 ```bash
-# Install dependencies (use Origin Nexus registry — see .npmrc)
+# Install dependencies
 npm install
 
 # Start dev server → http://localhost:5173
@@ -76,8 +76,6 @@ npm run build
 # Preview production build locally
 npm run preview
 ```
-
-> **Package registry:** All npm packages must be installed via the internal Nexus registry at `https://nexus.apps.origin.com.au/repository/shared-npm-proxy/`. Never use the public npm registry directly.
 
 ---
 
@@ -207,7 +205,6 @@ git checkout main && git pull
 
 - **Never commit directly to `main`** — always use a feature branch and PR.
 - **Never skip tests** when adding a new feature or fixing a bug.
-- **Never use public npm registry** — always use the Nexus proxy.
 - **Never use Supabase session management** (`signIn`, `signOut`, `onAuthStateChange`). Auth is handled entirely by `useAuthStore` + the `/auth` Edge Function.
 - **Never store secrets or tokens in component state** — tokens live in `useAuthStore` and are injected by the Supabase client's fetch wrapper.
 - **Never write raw `.toFixed(2)`** for currency display in UI — it skips thousands separators and breaks consistency.
