@@ -8,10 +8,11 @@
 
 import { http, HttpResponse } from 'msw'
 import type { Envelope, EnvelopeAllocation } from '../types/database'
+import { SUPABASE_TEST_URL } from './supabaseTestUrl'
 
-// ── Supabase base URL (matches .env.local) ────────────────────────────────────
+// ── Supabase base URL (matches src/test/setup.ts) ─────────────────────────────
 
-export const SUPABASE_URL = 'https://piaazdfouhzqnpkbbjuw.supabase.co'
+export const SUPABASE_URL = SUPABASE_TEST_URL
 
 // ── Shared mock data ──────────────────────────────────────────────────────────
 
