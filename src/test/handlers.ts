@@ -65,8 +65,8 @@ export const SERVER_ROW_CAP = 1000
 
 /**
  * Responds like PostgREST: honours offset/limit and silently caps the row count.
- * Use for any transactions override that returns rows, because fetchAll keeps
- * requesting batches until it receives an empty one.
+ * Use for any transactions override that returns rows, because loadAllActive
+ * keeps requesting batches until it receives an empty one.
  */
 export function pagedResponse(request: Request, rows: unknown[], cap = SERVER_ROW_CAP) {
   const params = new URL(request.url).searchParams
