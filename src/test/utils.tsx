@@ -44,6 +44,7 @@ export function resetStores() {
   useTransactionStore.setState({
     transactions:    [],
     allTransactions: [],
+    allLoaded:       false,
     filters:         {
       envelopeId:  null,
       search:      '',

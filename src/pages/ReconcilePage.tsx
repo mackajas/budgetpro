@@ -15,6 +15,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link }                          from 'react-router-dom'
 import { Landmark, Pencil, CheckCircle2, ChevronDown, ChevronUp, AlertTriangle } from 'lucide-react'
 import { useBankAccountStore }   from '../stores/useBankAccountStore'
+import { BalancesLoadStatus }    from '../components/BalancesLoadStatus'
 import { useTransactionStore }   from '../stores/useTransactionStore'
 import { useEnvelopeStore }      from '../stores/useEnvelopeStore'
 import { computeBalances, computeDisplayBalances } from '../lib/balances'
@@ -195,7 +196,7 @@ export function ReconcilePage() {
     accounts, reconciliations, isLoading,
     fetch, saveReconciliation, fetchReconciliations,
   } = useBankAccountStore()
-  const { allTransactions, fetchAll } = useTransactionStore()
+  const { allTransactions, allLoaded, fetchAll } = useTransactionStore()
   const { envelopes, fetch: fetchEnvelopes } = useEnvelopeStore()
   const { toast } = useToast()
 
@@ -271,7 +272,11 @@ export function ReconcilePage() {
       <div className="page-header">
         <h1 className="page-title">Reconcile</h1>
         {accounts.length > 0 && (
-          <button className="btn-primary" onClick={() => setReconcileOpen(true)}>
+          <button
+            className="btn-primary"
+            disabled={!allLoaded}
+            onClick={() => setReconcileOpen(true)}
+          >
             <CheckCircle2 className="h-4 w-4" />
             Mark as Reconciled
           </button>
@@ -304,57 +309,63 @@ export function ReconcilePage() {
       {/* Main content */}
       {!isLoading && accounts.length > 0 && (
         <>
-          {/* Stats bar */}
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3 mb-6">
-            <StatCard label="Bank total"     value={bankTotal} />
-            <StatCard label="Envelope total" value={envelopeTotal} />
-            <StatCard
-              label={gapLabel}
-              value={Math.abs(gap)}
-              colour={gapColour}
-              sublabel={gapSublabel}
-            />
-          </div>
+          {allLoaded ? (
+            <>
+              {/* Stats bar */}
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3 mb-6">
+                <StatCard label="Bank total"     value={bankTotal} />
+                <StatCard label="Envelope total" value={envelopeTotal} />
+                <StatCard
+                  label={gapLabel}
+                  value={Math.abs(gap)}
+                  colour={gapColour}
+                  sublabel={gapSublabel}
+                />
+              </div>
 
-          {/* Balance status banner */}
-          {isBalanced ? (
-            <div
-              className="mb-5 flex items-center gap-3 rounded-lg border px-4 py-3 text-sm font-medium"
-              style={{
-                background:  'color-mix(in srgb, var(--success) 10%, transparent)',
-                borderColor: 'var(--success)',
-                color:       'var(--success)',
-              }}
-            >
-              <CheckCircle2 className="h-4 w-4 shrink-0" />
-              Your bank accounts and envelopes are balanced.
-            </div>
-          ) : isSurplus ? (
-            <div
-              className="mb-5 flex items-center gap-3 rounded-lg border px-4 py-3 text-sm font-medium"
-              style={{
-                background:  'color-mix(in srgb, #D97706 8%, transparent)',
-                borderColor: '#D97706',
-                color:       '#D97706',
-              }}
-            >
-              <AlertTriangle className="h-4 w-4 shrink-0" />
-              Your bank accounts hold {formatCurrency(gap)} more than your envelopes — you may
-              have unrecorded income or deposits.
-            </div>
+              {/* Balance status banner */}
+              {isBalanced ? (
+                <div
+                  className="mb-5 flex items-center gap-3 rounded-lg border px-4 py-3 text-sm font-medium"
+                  style={{
+                    background:  'color-mix(in srgb, var(--success) 10%, transparent)',
+                    borderColor: 'var(--success)',
+                    color:       'var(--success)',
+                  }}
+                >
+                  <CheckCircle2 className="h-4 w-4 shrink-0" />
+                  Your bank accounts and envelopes are balanced.
+                </div>
+              ) : isSurplus ? (
+                <div
+                  className="mb-5 flex items-center gap-3 rounded-lg border px-4 py-3 text-sm font-medium"
+                  style={{
+                    background:  'color-mix(in srgb, #D97706 8%, transparent)',
+                    borderColor: '#D97706',
+                    color:       '#D97706',
+                  }}
+                >
+                  <AlertTriangle className="h-4 w-4 shrink-0" />
+                  Your bank accounts hold {formatCurrency(gap)} more than your envelopes — you may
+                  have unrecorded income or deposits.
+                </div>
+              ) : (
+                <div
+                  className="mb-5 flex items-center gap-3 rounded-lg border px-4 py-3 text-sm font-medium"
+                  style={{
+                    background:  'color-mix(in srgb, var(--danger) 8%, transparent)',
+                    borderColor: 'var(--danger)',
+                    color:       'var(--danger)',
+                  }}
+                >
+                  <AlertTriangle className="h-4 w-4 shrink-0" />
+                  Your bank accounts hold {formatCurrency(Math.abs(gap))} less than your envelopes —
+                  you may have unrecorded expenses.
+                </div>
+              )}
+            </>
           ) : (
-            <div
-              className="mb-5 flex items-center gap-3 rounded-lg border px-4 py-3 text-sm font-medium"
-              style={{
-                background:  'color-mix(in srgb, var(--danger) 8%, transparent)',
-                borderColor: 'var(--danger)',
-                color:       'var(--danger)',
-              }}
-            >
-              <AlertTriangle className="h-4 w-4 shrink-0" />
-              Your bank accounts hold {formatCurrency(Math.abs(gap))} less than your envelopes —
-              you may have unrecorded expenses.
-            </div>
+            <BalancesLoadStatus />
           )}
 
           {/* Account cards */}
@@ -443,7 +454,7 @@ export function ReconcilePage() {
           onClose={() => setEditAccount(null)}
         />
       )}
-      {reconcileOpen && (
+      {reconcileOpen && allLoaded && (
         <ReconcileModal
           bankTotal={bankTotal}
           envelopeTotal={envelopeTotal}

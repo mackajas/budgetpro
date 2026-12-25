@@ -4,6 +4,44 @@ import type { Transaction, TransactionKind } from '../types/database'
 
 const PAGE_SIZE = 50
 
+/** Rows requested per batch by fetchAll. The server may return fewer. */
+const BATCH_SIZE = 1000
+
+/** Identifies the newest fetchAll call, so an older overlapping one is discarded. */
+let latestLoad = 0
+
+/**
+ * Loads every active transaction, newest first.
+ *
+ * Supabase silently caps the rows per response, so a short batch does not mean
+ * the end of the table: advance by the rows received and stop on an empty batch.
+ * Throws if any batch fails, so callers never see a partial list.
+ */
+async function loadAllActive(): Promise<Transaction[]> {
+  const byId = new Map<string, Transaction>()
+  let offset = 0
+
+  for (;;) {
+    const { data, error } = await supabase
+      .from('transactions')
+      .select('*')
+      .eq('deleted', false)
+      .order('date', { ascending: false })
+      .order('id',   { ascending: false })   // unique tiebreaker keeps batches stable
+      .range(offset, offset + BATCH_SIZE - 1)
+    if (error) throw new Error(error.message)
+
+    const batch = (data ?? []) as Transaction[]
+    if (batch.length === 0) return [...byId.values()]
+
+    const sizeBefore = byId.size
+    for (const t of batch) byId.set(t.id, t)
+    if (byId.size === sizeBefore) throw new Error('Server repeated the same transactions')
+
+    offset += batch.length
+  }
+}
+
 export interface TransactionFilters {
   envelopeId:  string | null
   search:      string
@@ -25,6 +63,7 @@ const defaultFilters: TransactionFilters = {
 interface TransactionState {
   transactions: Transaction[]
   allTransactions: Transaction[]  // full unfiltered dataset for balance calculations
+  allLoaded:    boolean           // allTransactions is complete; don't show balances until true
   filters:      TransactionFilters
   page:         number
   hasMore:      boolean
@@ -49,6 +88,7 @@ interface TransactionActions {
 export const useTransactionStore = create<TransactionState & TransactionActions>((set, get) => ({
   transactions:    [],
   allTransactions: [],
+  allLoaded:       false,
   filters:         defaultFilters,
   page:            0,
   hasMore:         true,
@@ -58,20 +98,18 @@ export const useTransactionStore = create<TransactionState & TransactionActions>
   reviewCount:     0,
 
   fetchAll: async () => {
-    set({ isLoading: true, error: null })
-    const { data, error } = await supabase
-      .from('transactions')
-      .select('*')
-      .eq('deleted', false)
-      .order('date', { ascending: false })
-    if (error) {
-      set({ isLoading: false, error: error.message })
-    } else {
-      const all = (data ?? []) as Transaction[]
+    const load = ++latestLoad
+    set({ isLoading: true, allLoaded: false, error: null })
+    try {
+      const all = await loadAllActive()
+      if (load !== latestLoad) return
       const reviewCount = all.filter(t =>
         t.review && !t.envelope_id && !t.splits && t.kind !== 'paycheque' && t.kind !== 'ignored'
       ).length
-      set({ allTransactions: all, isLoading: false, reviewCount })
+      set({ allTransactions: all, allLoaded: true, isLoading: false, reviewCount })
+    } catch (e) {
+      if (load !== latestLoad) return
+      set({ isLoading: false, error: e instanceof Error ? e.message : 'Failed to load transactions' })
     }
   },
 
@@ -158,6 +196,7 @@ export const useTransactionStore = create<TransactionState & TransactionActions>
       transactions:    [tx, ...s.transactions],
       allTransactions: [tx, ...s.allTransactions],
     }))
+    if (get().isLoading) void get().fetchAll()   // rows already fetched may predate this change
     return tx
   },
 
@@ -178,6 +217,7 @@ export const useTransactionStore = create<TransactionState & TransactionActions>
           : t.review && !t.envelope_id && !t.splits && t.kind !== 'paycheque' && t.kind !== 'ignored'
       ).length,
     }))
+    if (get().isLoading) void get().fetchAll()   // rows already fetched may predate this change
   },
 
   softDelete: async (id) => {
